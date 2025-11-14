@@ -1,0 +1,276 @@
+// This is your Prisma schema file
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  projects  Project[]
+  apiKeys   ApiKey[]
+}
+
+model ApiKey {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  name      String
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  lastUsed  DateTime?
+
+  @@index([userId])
+}
+
+model Project {
+  id          String   @id @default(uuid())
+  name        String
+  domain      String
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  keywords    Keyword[]
+  audits      SiteAudit[]
+
+  @@index([userId])
+  @@index([domain])
+}
+
+model Domain {
+  id              String   @id @default(uuid())
+  domain          String   @unique
+  protocol        String   @default("https")
+
+  // Metrics
+  domainRating    Float?
+  organicTraffic  Int?
+  organicKeywords Int?
+  backlinksCount  Int?
+  referringDomains Int?
+
+  // Crawl info
+  lastCrawled     DateTime?
+  crawlStatus     String   @default("pending") // pending, crawling, completed, failed
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  backlinks       Backlink[] @relation("TargetDomain")
+  outgoingLinks   Backlink[] @relation("SourceDomain")
+  pages           Page[]
+  rankings        Ranking[]
+
+  @@index([domain])
+}
+
+model Page {
+  id              String   @id @default(uuid())
+  domainId        String
+  domain          Domain   @relation(fields: [domainId], references: [id], onDelete: Cascade)
+
+  url             String   @unique
+  path            String
+  title           String?
+  metaDescription String?
+  h1              String?
+  wordCount       Int?
+
+  // SEO Metrics
+  organicTraffic  Int?
+  organicKeywords Int?
+  backlinksCount  Int?
+  pageRating      Float?
+
+  // Technical
+  statusCode      Int?
+  loadTime        Float?
+  contentType     String?
+  canonical       String?
+
+  lastCrawled     DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  backlinks       Backlink[]
+  rankings        Ranking[]
+  issues          AuditIssue[]
+
+  @@index([domainId])
+  @@index([url])
+}
+
+model Backlink {
+  id              String   @id @default(uuid())
+
+  // Source (where the link comes from)
+  sourceDomainId  String
+  sourceDomain    Domain   @relation("SourceDomain", fields: [sourceDomainId], references: [id], onDelete: Cascade)
+  sourceUrl       String
+
+  // Target (where the link points to)
+  targetDomainId  String
+  targetDomain    Domain   @relation("TargetDomain", fields: [targetDomainId], references: [id], onDelete: Cascade)
+  targetUrl       String
+  targetPageId    String?
+  targetPage      Page?    @relation(fields: [targetPageId], references: [id], onDelete: Cascade)
+
+  // Link attributes
+  anchorText      String?
+  linkType        String   // dofollow, nofollow
+  isInternal      Boolean  @default(false)
+
+  // Discovery
+  firstSeen       DateTime @default(now())
+  lastSeen        DateTime @default(now())
+  isActive        Boolean  @default(true)
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([sourceDomainId])
+  @@index([targetDomainId])
+  @@index([targetPageId])
+  @@index([sourceUrl])
+  @@index([targetUrl])
+}
+
+model Keyword {
+  id              String   @id @default(uuid())
+  keyword         String
+  projectId       String?
+  project         Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  // Metrics
+  searchVolume    Int?
+  difficulty      Float?   // 0-100
+  cpc             Float?
+  competition     Float?   // 0-1
+
+  // SERP Data
+  serpUpdated     DateTime?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  rankings        Ranking[]
+  serpResults     SerpResult[]
+
+  @@index([keyword])
+  @@index([projectId])
+}
+
+model Ranking {
+  id              String   @id @default(uuid())
+  keywordId       String
+  keyword         Keyword  @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+
+  domainId        String
+  domain          Domain   @relation(fields: [domainId], references: [id], onDelete: Cascade)
+
+  pageId          String?
+  page            Page?    @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  position        Int
+  url             String
+  date            DateTime @default(now())
+
+  // Additional metrics
+  estimatedTraffic Int?
+
+  @@index([keywordId])
+  @@index([domainId])
+  @@index([pageId])
+  @@index([date])
+}
+
+model SerpResult {
+  id              String   @id @default(uuid())
+  keywordId       String
+  keyword         Keyword  @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+
+  position        Int
+  url             String
+  title           String?
+  description     String?
+  domain          String
+
+  date            DateTime @default(now())
+
+  @@index([keywordId])
+  @@index([domain])
+}
+
+model SiteAudit {
+  id              String   @id @default(uuid())
+  projectId       String
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  // Audit metrics
+  score           Float?   // Overall health score 0-100
+  pagesCrawled    Int      @default(0)
+  issuesFound     Int      @default(0)
+
+  status          String   @default("pending") // pending, running, completed, failed
+
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime @default(now())
+
+  issues          AuditIssue[]
+
+  @@index([projectId])
+}
+
+model AuditIssue {
+  id              String    @id @default(uuid())
+  auditId         String
+  audit           SiteAudit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+
+  pageId          String?
+  page            Page?     @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  // Issue details
+  type            String    // broken-link, missing-meta, duplicate-content, slow-page, etc.
+  severity        String    // critical, warning, info
+  category        String    // technical, content, performance, security
+
+  title           String
+  description     String
+  recommendation  String?
+
+  createdAt       DateTime  @default(now())
+
+  @@index([auditId])
+  @@index([pageId])
+  @@index([type])
+  @@index([severity])
+}
+
+model CrawlQueue {
+  id              String   @id @default(uuid())
+  domain          String
+  url             String
+  priority        Int      @default(0)
+  status          String   @default("pending") // pending, processing, completed, failed
+  retries         Int      @default(0)
+  error           String?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([status])
+  @@index([priority])
+}
